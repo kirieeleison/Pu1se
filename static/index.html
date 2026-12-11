@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pu1se — AI-асистент SOC</title>
+<script src="/vendor/tailwind.js"></script>
+<script src="/vendor/react.production.min.js"></script>
+<script src="/vendor/react-dom.production.min.js"></script>
+<script>window.react = window.React;</script>
+<script src="/vendor/lucide-react.min.js"></script>
+<script src="/vendor/babel.min.js"></script>
+<style>
+  body { background: #0b1020; }
+  .pulse-dot { animation: pd 1.4s infinite; }
+  @keyframes pd { 0%,100% { opacity: 1 } 50% { opacity: .3 } }
+  .md h1 { font-size: 1.25rem; font-weight: 700; margin: .25rem 0 .75rem; color: #fff; }
+  .md h2 { font-size: 1rem; font-weight: 700; margin: 1rem 0 .4rem; color: #67e8f9; }
+  .md li { margin: .2rem 0; }
+  .md code { background: #1e293b; padding: 0 .3rem; border-radius: .25rem; color: #fca5a5; font-size: .85em; }
+</style>
+</head>
+<body class="text-slate-200">
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef } = React;
+const {
+  Activity, Upload, FileText, ShieldAlert, ShieldCheck, Zap, Clock, Filter, Server, User, Globe,
+  ChevronDown, ChevronRight, Copy, Download, Sparkles, AlertTriangle, ArrowDown, Play, RotateCcw, Check, Cpu
+} = LucideReact;
+
+const PRIO = {
+  Critical: { label: "Критичний", cls: "bg-red-500/20 text-red-300 border-red-500/50", dot: "bg-red-500" },
+  High: { label: "Високий", cls: "bg-orange-500/20 text-orange-300 border-orange-500/50", dot: "bg-orange-500" },
+  Medium: { label: "Середній", cls: "bg-yellow-500/20 text-yellow-300 border-yellow-500/50", dot: "bg-yellow-500" },
+  Low: { label: "Низький", cls: "bg-slate-500/20 text-slate-300 border-slate-500/50", dot: "bg-slate-400" },
+};
+const TACTIC_COLOR = {
+  "Credential Access": "border-amber-500 text-amber-300",
+  "Initial Access": "border-red-500 text-red-300",
+  "Privilege Escalation": "border-fuchsia-500 text-fuchsia-300",
+  "Persistence": "border-purple-500 text-purple-300",
+  "Execution": "border-sky-500 text-sky-300",
+  "Lateral Movement": "border-rose-500 text-rose-300",
+};
+
+function mitreUrl(id) { return "https://attack.mitre.org/techniques/" + id.replace(".", "/") + "/"; }
+
+function inline(text) {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((p, i) => p.startsWith("**") ? <b key={i} className="text-white">{p.slice(2, -2)}</b>
+    : p.startsWith("`") ? <code key={i}>{p.slice(1, -1)}</code> : p);
+}
+function Markdown({ text }) {
+  const out = []; let list = null; let ordered = false;
+  const flush = () => { if (list) { out.push(ordered ? <ol key={out.length} className="list-decimal pl-6">{list}</ol> : <ul key={out.length} className="list-disc pl-6">{list}</ul>); list = null; } };
+  text.split("\n").forEach((l, i) => {
+    const t = l.trim();
+    let m;
+    if (t.startsWith("# ")) { flush(); out.push(<h1 key={i}>{inline(t.slice(2))}</h1>); }
+    else if (t.startsWith("## ") || t.startsWith("### ")) { flush(); out.push(<h2 key={i}>{inline(t.replace(/^#+ /, ""))}</h2>); }
+    else if ((m = t.match(/^\d+[.)]\s+(.*)/))) { if (!list || !ordered) { flush(); list = []; ordered = true; } list.push(<li key={i}>{inline(m[1])}</li>); }
+    else if ((m = t.match(/^[-*]\s+(.*)/))) { if (!list || ordered) { flush(); list = []; ordered = false; } list.push(<li key={i}>{inline(m[1])}</li>); }
+    else if (t === "") { flush(); }
+    else { flush(); out.push(<p key={i} className="my-1">{inline(t)}</p>); }
+  });
+  flush();
+  return <div className="md text-sm leading-relaxed">{out}</div>;
+}
+
+function Stat({ icon: Icon, label, value, sub, accent }) {
+  return (
+    <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4">
+      <div className="flex items-center gap-2 text-slate-400 text-xs uppercase tracking-wide"><Icon size={14} />{label}</div>
+      <div className={"text-3xl font-bold mt-1 " + (accent || "text-white")}>{value}</div>
+      {sub && <div className="text-xs text-slate-500 mt-1">{sub}</div>}
+    </div>
+  );
+}
+
+function Funnel({ m }) {
+  const rows = [
+    { label: "Подій у логах", v: m.parsed_events, c: "bg-slate-600" },
+    { label: "Алертів (кожна підозріла подія)", v: m.raw_alerts, c: "bg-amber-600" },
+    { label: "Після відсіювання шуму", v: m.incident_alerts, c: "bg-orange-600" },
+    { label: "Інцидентів (ланцюжків атаки)", v: m.incidents, c: "bg-red-600" },
+  ];
+  const max = rows[0].v || 1;
+  return (
+    <div className="space-y-2">
+      {rows.map((r) => (
+        <div key={r.label} className="flex items-center gap-3">
+          <div className="w-56 text-xs text-slate-400 shrink-0">{r.label}</div>
+          <div className="flex-1 bg-slate-800/60 rounded h-6 overflow-hidden">
+            <div className={r.c + " h-6 rounded flex items-center px-2 text-xs font-bold text-white transition-all duration-700"} style={{ width: Math.max(4, (100 * r.v) / max) + "%" }}>{r.v}</div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function StageNode({ s, i, last }) {
+  const [open, setOpen] = useState(false);
+  const col = TACTIC_COLOR[s.tactic] || "border-slate-500 text-slate-300";
+  return (
+    <div className="flex flex-col items-center">
+      <div className={"w-full bg-slate-900/80 border-l-4 rounded-lg p-3 " + col.split(" ")[0]}>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className={"text-xs font-semibold uppercase tracking-wide " + col.split(" ")[1]}>{i + 1}. {s.tactic_ua} <span className="text-slate-500 normal-case">({s.tactic})</span></div>
+            <div className="text-white font-medium mt-0.5">
+              {s.technique_id.split(" / ").map((id, k) => (
+                <a key={id} href={mitreUrl(id)} target="_blank" className="font-mono text-cyan-300 hover:underline mr-1">{k > 0 && "/ "}{id}</a>
+              ))} {s.technique}
+            </div>
+            <div className="text-sm text-slate-300 mt-1">{s.description}</div>
+          </div>
+          <div className="text-right shrink-0">
+            <div className="text-xs text-slate-400 flex items-center gap-1 justify-end"><Clock size={12} />{s.time.slice(11)}</div>
+            <div className="text-xs text-slate-500 mt-1">{s.count} под.</div>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-1 mt-2">
+          {s.hosts.map((h) => <span key={h} className="text-xs bg-slate-800 px-2 py-0.5 rounded flex items-center gap-1"><Server size={10} />{h}</span>)}
+          <button onClick={() => setOpen(!open)} className="text-xs text-slate-400 hover:text-white flex items-center gap-1 ml-auto">
+            {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />} сирі логи
+          </button>
+        </div>
+        {open && <pre className="mt-2 text-[11px] bg-black/50 p-2 rounded overflow-x-auto text-emerald-300">{s.evidence.join("\n")}</pre>}
+      </div>
+      {!last && <ArrowDown className="text-slate-600 my-1" size={18} />}
+    </div>
+  );
+}
+
+function HostTree({ inc }) {
+  const entry = inc.hosts[0];
+  const rest = inc.hosts.slice(1);
+  return (
+    <div className="text-sm">
+      {inc.attacker_ips.map((ip) => (
+        <div key={ip} className="flex items-center gap-2 text-red-300"><Globe size={14} /> {ip} <span className="text-xs text-slate-500">зловмисник</span></div>
+      ))}
+      {entry && (
+        <div className="ml-3 border-l border-slate-700 pl-3 mt-1">
+          <div className="flex items-center gap-2"><Server size={14} className="text-orange-400" /><b>{entry.host}</b> <span className="text-xs text-slate-500">{entry.ip} · {entry.role}</span>{entry.critical && <AlertTriangle size={12} className="text-red-400" />}</div>
+          {rest.length > 0 && (
+            <div className="ml-3 border-l border-slate-700 pl-3 mt-1 space-y-1">
+              {rest.map((h) => (
+                <div key={h.host} className="flex items-center gap-2"><Server size={14} className={h.critical ? "text-red-400" : "text-yellow-400"} /><b>{h.host}</b> <span className="text-xs text-slate-500">{h.ip} · {h.role}</span>{h.critical && <span className="text-[10px] bg-red-500/20 text-red-300 px-1 rounded">критичний актив</span>}</div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {inc.users.length > 0 && <div className="mt-2 flex items-center gap-2 text-fuchsia-300"><User size={14} /> Акаунт: <b>{inc.users.join(", ")}</b></div>}
+    </div>
+  );
+}
+
+function Ticket({ t, id }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => { navigator.clipboard?.writeText(t.markdown); setCopied(true); setTimeout(() => setCopied(false), 1500); };
+  const download = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([t.markdown], { type: "text/markdown" }));
+    a.download = id + "-ticket.md"; a.click();
+  };
+  return (
+    <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4">
+      <div className="flex items-center justify-between mb-2">
+        <div className="flex items-center gap-2 font-semibold"><FileText size={16} className="text-cyan-400" />Драфт інцидент-тікета</div>
+        <div className="flex items-center gap-2">
+          <span className={"text-xs px-2 py-0.5 rounded border flex items-center gap-1 " + (t.engine.startsWith("Claude") ? "border-cyan-500/50 text-cyan-300" : "border-slate-600 text-slate-400")}>
+            {t.engine.startsWith("Claude") ? <Sparkles size={12} /> : <Cpu size={12} />}{t.engine}
+          </span>
+          <button onClick={copy} className="p-1.5 rounded hover:bg-slate-800" title="Копіювати">{copied ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}</button>
+          <button onClick={download} className="p-1.5 rounded hover:bg-slate-800" title="Завантажити .md"><Download size={14} /></button>
+        </div>
+      </div>
+      {t.error && <div className="text-xs text-amber-400/80 mb-2">AI недоступний ({t.error.slice(0, 120)}), показано офлайн-шаблон.</div>}
+      <div className="max-h-[560px] overflow-y-auto pr-2"><Markdown text={t.markdown} /></div>
+    </div>
+  );
+}
+
+function App() {
+  const [text, setText] = useState("");
+  const [fileName, setFileName] = useState("");
+  const [useAi, setUseAi] = useState(true);
+  const [ai, setAi] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [res, setRes] = useState(null);
+  const [err, setErr] = useState("");
+  const [sel, setSel] = useState(0);
+  const [drag, setDrag] = useState(false);
+  const fileRef = useRef();
+
+  useEffect(() => { fetch("/api/status").then((r) => r.json()).then((d) => { setAi(d.ai); setUseAi(d.ai.available); }).catch(() => {}); }, []);
+
+  const loadDemo = async (kind) => {
+    const r = await fetch("/api/demo?" + kind); const d = await r.json();
+    setText(d.text); setFileName(d.name); setRes(null);
+  };
+  const readFile = (f) => { if (!f) return; const rd = new FileReader(); rd.onload = () => { setText(rd.result); setFileName(f.name); setRes(null); }; rd.readAsText(f); };
+  const run = async () => {
+    setLoading(true); setErr(""); setRes(null);
+    try {
+      const r = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, use_ai: useAi }) });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      setRes(d); setSel(0);
+    } catch (e) { setErr(String(e.message || e)); }
+    setLoading(false);
+  };
+
+  const lines = text ? text.split("\n").filter(Boolean).length : 0;
+  const m = res?.metrics;
+  const inc = res?.incidents?.[sel];
+  const crit = res?.incidents?.filter((i) => i.priority === "Critical" || i.priority === "High").length || 0;
+
+  return (
+    <div className="min-h-screen">
+      <header className="border-b border-slate-800 bg-slate-950/80 backdrop-blur sticky top-0 z-10">
+        <div className="max-w-7xl mx-auto px-6 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-cyan-500 to-red-500 flex items-center justify-center"><Activity size={20} className="text-white" /></div>
+            <div>
+              <div className="font-bold text-lg text-white leading-none">Pu1se</div>
+              <div className="text-xs text-slate-400">AI-асистент розслідування інцидентів SOC</div>
+            </div>
+          </div>
+          {ai && (
+            <div className={"text-xs px-3 py-1 rounded-full border flex items-center gap-2 " + (ai.available ? "border-cyan-500/50 text-cyan-300" : "border-slate-600 text-slate-400")}>
+              <span className={"w-2 h-2 rounded-full pulse-dot " + (ai.available ? "bg-cyan-400" : "bg-slate-500")}></span>
+              {ai.available ? "AI: " + ai.model : "AI офлайн — тікети за шаблоном"}
+            </div>
+          )}
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-6 py-6 space-y-6">
+        {/* Вхідні дані */}
+        <section className="bg-slate-900/50 border border-slate-800 rounded-2xl p-5">
+          <div className="flex flex-wrap items-center gap-3">
+            <button onClick={() => loadDemo("demo")} className="px-4 py-2 rounded-lg bg-red-600/80 hover:bg-red-600 text-white text-sm font-medium flex items-center gap-2"><ShieldAlert size={16} />Демо-логи з атакою</button>
+            <button onClick={() => loadDemo("clean")} className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm flex items-center gap-2"><ShieldCheck size={16} />Чисті логи (без атаки)</button>
+            <button onClick={() => fileRef.current.click()} className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm flex items-center gap-2"><Upload size={16} />Завантажити свій файл</button>
+            <input ref={fileRef} type="file" className="hidden" accept=".log,.txt,.json,.jsonl,.csv" onChange={(e) => readFile(e.target.files[0])} />
+            <label className="ml-auto flex items-center gap-2 text-sm text-slate-300 cursor-pointer select-none">
+              <input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} disabled={!ai?.available} className="accent-cyan-500" />
+              <Sparkles size={14} className="text-cyan-400" />AI-тікет (Claude)
+            </label>
+          </div>
+          <div
+            onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+            onDrop={(e) => { e.preventDefault(); setDrag(false); readFile(e.dataTransfer.files[0]); }}
+            className={"mt-4 rounded-xl border-2 border-dashed transition " + (drag ? "border-cyan-400 bg-cyan-500/5" : "border-slate-700")}>
+            <textarea value={text} onChange={(e) => { setText(e.target.value); setFileName("вставлений текст"); }}
+              placeholder="Перетягніть сюди файл логів (Syslog, Windows Event, Auth log) або вставте текст…"
+              className="w-full h-36 bg-transparent p-3 font-mono text-xs text-slate-300 outline-none resize-y" />
+          </div>
+          <div className="mt-3 flex items-center justify-between">
+            <div className="text-xs text-slate-500">{lines ? <>{fileName} · <b className="text-slate-300">{lines}</b> рядків</> : "Дані не завантажено"}</div>
+            <button onClick={run} disabled={!lines || loading} className="px-6 py-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white font-semibold flex items-center gap-2">
+              {loading ? <><RotateCcw size={16} className="animate-spin" />Аналізую…</> : <><Play size={16} />Аналізувати</>}
+            </button>
+          </div>
+          {err && <div className="mt-3 text-sm text-red-400">Помилка: {err}</div>}
+        </section>
+
+        {loading && (
+          <section className="text-center py-10 text-slate-400">
+            <Activity size={40} className="mx-auto text-cyan-400 pulse-dot" />
+            <div className="mt-3">Парсинг → відсіювання шуму → кореляція → MITRE ATT&CK → {useAi ? "AI-тікет" : "тікет"}…</div>
+          </section>
+        )}
+
+        {res && (
+          <>
+            {/* Головна метрика */}
+            <section className="bg-gradient-to-r from-slate-900 to-slate-900/30 border border-slate-800 rounded-2xl p-6">
+              <div className="flex flex-wrap items-center gap-6">
+                <div className="text-5xl font-black text-amber-400">{m.raw_alerts}</div>
+                <div className="text-slate-400 text-sm leading-tight">алертів<br />у SIEM</div>
+                <Zap className="text-cyan-400" size={32} />
+                <div className={"text-5xl font-black " + (crit ? "text-red-400" : "text-emerald-400")}>{crit}</div>
+                <div className="text-slate-400 text-sm leading-tight">{crit ? "критичний" : "критичних"}<br />інцидент{crit === 1 ? "" : "ів"}</div>
+                <div className="ml-auto text-right">
+                  <div className="text-sm text-slate-400">Час аналізу</div>
+                  <div className="text-2xl font-bold text-emerald-400">{m.total_seconds} с</div>
+                  <div className="text-xs text-slate-500">замість 20–30 хв вручну</div>
+                </div>
+              </div>
+            </section>
+
+            <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <Stat icon={FileText} label="Рядків логів" value={m.total_lines} sub={m.unparsed_lines ? m.unparsed_lines + " не розпізнано" : "усі розпізнано"} />
+              <Stat icon={AlertTriangle} label="Сирих алертів" value={m.raw_alerts} accent="text-amber-400" />
+              <Stat icon={Filter} label="Відсіяно шуму" value={m.noise_percent + "%"} sub={m.noise_alerts + " хибних / дублікатів"} accent="text-emerald-400" />
+              <Stat icon={ShieldAlert} label="Інцидентів" value={m.incidents} sub={crit + " критичних"} accent="text-red-400" />
+            </section>
+
+            <section className="grid md:grid-cols-2 gap-4">
+              <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4">
+                <div className="font-semibold mb-3 flex items-center gap-2"><Filter size={16} className="text-cyan-400" />Воронка кореляції</div>
+                <Funnel m={m} />
+              </div>
+              <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4">
+                <div className="font-semibold mb-3 flex items-center gap-2"><ShieldCheck size={16} className="text-emerald-400" />Що відсіяно як шум і чому</div>
+                <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                  {res.noise.map((n) => (
+                    <div key={n.reason} className="flex items-center justify-between text-sm gap-3" title={n.example}>
+                      <span className="text-slate-300">{n.reason}</span><span className="font-mono text-slate-400">{n.count}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+
+            {/* Інциденти */}
+            {res.incidents.length === 0 ? (
+              <section className="text-center py-10 bg-slate-900/50 border border-emerald-800/50 rounded-2xl">
+                <ShieldCheck size={40} className="mx-auto text-emerald-400" /><div className="mt-2 text-emerald-300">Інцидентів не виявлено — лише шум.</div>
+              </section>
+            ) : (
+              <section>
+                <div className="flex flex-wrap gap-2 mb-4">
+                  {res.incidents.map((x, k) => (
+                    <button key={x.id} onClick={() => setSel(k)} className={"px-3 py-2 rounded-lg border text-left text-sm flex items-center gap-2 " + (k === sel ? "bg-slate-800 border-cyan-500/60" : "bg-slate-900/50 border-slate-800 hover:border-slate-600")}>
+                      <span className={"w-2 h-2 rounded-full " + PRIO[x.priority].dot}></span>
+                      <span className="font-mono text-xs text-slate-400">{x.id}</span>
+                      <span className="max-w-xs truncate">{x.title}</span>
+                    </button>
+                  ))}
+                </div>
+                {inc && (
+                  <div className="grid lg:grid-cols-5 gap-4">
+                    <div className="lg:col-span-3 space-y-4">
+                      <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <div className="text-lg font-bold text-white">{inc.title}</div>
+                            <div className="text-sm text-slate-300 mt-1">{inc.summary}</div>
+                            <div className="text-xs text-slate-500 mt-1">{inc.start} — {inc.end} · {inc.event_count} подій зібрано в ланцюжок</div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className={"text-xs px-2 py-1 rounded border " + PRIO[inc.priority].cls}>{PRIO[inc.priority].label}</span>
+                            <div className="text-2xl font-bold mt-1">{inc.score}<span className="text-sm text-slate-500">/100</span></div>
+                          </div>
+                        </div>
+                        <div className="mt-4 pt-4 border-t border-slate-800"><HostTree inc={inc} /></div>
+                      </div>
+                      <div className="bg-slate-900/40 border border-slate-800 rounded-xl p-4">
+                        <div className="font-semibold mb-3 flex items-center gap-2"><Activity size={16} className="text-red-400" />Дерево атаки (MITRE ATT&CK)</div>
+                        {inc.stages.map((s, k) => <StageNode key={k} s={s} i={k} last={k === inc.stages.length - 1} />)}
+                      </div>
+                    </div>
+                    <div className="lg:col-span-2"><Ticket t={inc.ticket} id={inc.id} /></div>
+                  </div>
+                )}
+              </section>
+            )}
+          </>
+        )}
+      </main>
+      <footer className="text-center text-xs text-slate-600 py-6">Pu1se · хакатон 2026 · кейс KNESS</footer>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
