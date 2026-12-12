@@ -36,8 +36,6 @@ jobs:
           cp $P/pyodide.js $P/pyodide.asm.mjs $P/pyodide.asm.wasm $P/python_stdlib.zip $P/pyodide-lock.json _site/pyodide/
           touch _site/.nojekyll
       - uses: actions/configure-pages@v5
-        with:
-          enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
