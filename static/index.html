@@ -4,12 +4,13 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Pu1se — AI-асистент SOC</title>
-<script src="/vendor/tailwind.js"></script>
-<script src="/vendor/react.production.min.js"></script>
-<script src="/vendor/react-dom.production.min.js"></script>
+<script src="vendor/tailwind.js"></script>
+<script src="vendor/react.production.min.js"></script>
+<script src="vendor/react-dom.production.min.js"></script>
 <script>window.react = window.React;</script>
-<script src="/vendor/lucide-react.min.js"></script>
-<script src="/vendor/babel.min.js"></script>
+<script src="vendor/lucide-react.min.js"></script>
+<script src="vendor/babel.min.js"></script>
+<script src="pages-api.js"></script>
 <style>
   body { background: #0b1020; }
   .pulse-dot { animation: pd 1.4s infinite; }
@@ -197,17 +198,17 @@ function App() {
   const [drag, setDrag] = useState(false);
   const fileRef = useRef();
 
-  useEffect(() => { fetch("/api/status").then((r) => r.json()).then((d) => { setAi(d.ai); setUseAi(d.ai.available); }).catch(() => {}); }, []);
+  useEffect(() => { fetch("api/status").then((r) => r.json()).then((d) => { setAi(d.ai); setUseAi(d.ai.available); }).catch(() => {}); }, []);
 
   const loadDemo = async (kind) => {
-    const r = await fetch("/api/demo?" + kind); const d = await r.json();
+    const r = await fetch("api/demo?" + kind); const d = await r.json();
     setText(d.text); setFileName(d.name); setRes(null);
   };
   const readFile = (f) => { if (!f) return; const rd = new FileReader(); rd.onload = () => { setText(rd.result); setFileName(f.name); setRes(null); }; rd.readAsText(f); };
   const run = async () => {
     setLoading(true); setErr(""); setRes(null);
     try {
-      const r = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, use_ai: useAi }) });
+      const r = await fetch("api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, use_ai: useAi }) });
       const d = await r.json();
       if (d.error) throw new Error(d.error);
       setRes(d); setSel(0);
