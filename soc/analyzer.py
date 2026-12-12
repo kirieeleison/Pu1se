@@ -278,7 +278,7 @@ def _build_chain(events, brute, success, host_ip, ip_host, used):
     ]
     return {
         "id": "",
-        "title": f"Компрометація {entry_host} → {'захоплення домену' if priv_group else 'розповсюдження в мережі'} (акаунт {user})",
+        "title": f"Компрометація {entry_host} → {'захоплення домену' if priv_group else 'розповсюдження в мережі' if lateral else 'підвищення привілеїв' if (priv or sudo) else 'закріплення на хості'} (акаунт {user})",
         "priority": priority, "score": score,
         "summary": f"Зловмисник з {ip} підібрав пароль до «{user}» на {entry_host}, "
                    + ("підвищив привілеї, " if (priv or groups) else "")

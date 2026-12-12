@@ -86,7 +86,10 @@ def parse_line(line_no, line, default_year):
             return None
     m = ISO_RE.match(s)
     if m:
-        dt = datetime.fromisoformat(m.group(1))
+        try:
+            dt = datetime.fromisoformat(m.group(1))
+        except ValueError:
+            return None  # некоректна дата — рахуємо як нерозпізнаний рядок
         source, rest = m.group(2), m.group(3)
         kv = {k: _unq(v) for k, v in KV_RE.findall(rest)}
         if source in ("WinEventLog", "Security", "Windows"):
