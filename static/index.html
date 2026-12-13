@@ -3,7 +3,10 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Pu1se — AI-асистент SOC</title>
+<title>Trace — AI-асистент SOC від команди Pu1se</title>
+<link rel="icon" type="image/png" sizes="192x192" href="mascot/favicon.png" />
+<link rel="icon" href="favicon.ico" sizes="any" />
+<link rel="apple-touch-icon" href="mascot/apple-touch-icon.png" />
 <script src="vendor/tailwind.js"></script>
 <script src="vendor/react.production.min.js"></script>
 <script src="vendor/react-dom.production.min.js"></script>
@@ -11,10 +14,19 @@
 <script src="vendor/lucide-react.min.js"></script>
 <script src="vendor/babel.min.js"></script>
 <script src="pages-api.js"></script>
+<script src="mascot.js"></script>
 <style>
   body { background: #0b1020; }
   .pulse-dot { animation: pd 1.4s infinite; }
   @keyframes pd { 0%,100% { opacity: 1 } 50% { opacity: .3 } }
+  .trace-in { animation: tin .35s ease-out; }
+  @keyframes tin { from { opacity: 0; transform: scale(.92); } to { opacity: 1; transform: scale(1); } }
+  .trace-sniff { animation: sniff .45s ease-in-out infinite alternate; transform-origin: 30% 80%; }
+  @keyframes sniff { from { transform: translateY(0) rotate(-2deg); } to { transform: translateY(5px) rotate(2deg); } }
+  .trace-bark { animation: tin .35s ease-out, bark .28s ease-in-out .35s 4; }
+  @keyframes bark { 50% { transform: translateY(-7px); } }
+  .trace-ring { transition: background .4s; }
+  @media (prefers-reduced-motion: reduce) { .trace-in, .trace-sniff, .trace-bark { animation: none; } }
   .md h1 { font-size: 1.25rem; font-weight: 700; margin: .25rem 0 .75rem; color: #fff; }
   .md h2 { font-size: 1rem; font-weight: 700; margin: 1rem 0 .4rem; color: #67e8f9; }
   .md li { margin: .2rem 0; }
@@ -25,6 +37,7 @@
 <div id="root"></div>
 <script type="text/babel" data-presets="react">
 const { useState, useEffect, useRef } = React;
+const TraceMascot = window.TraceMascot;
 const {
   Activity, Upload, FileText, ShieldAlert, ShieldCheck, Zap, Clock, Filter, Server, User, Globe,
   ChevronDown, ChevronRight, Copy, Download, Sparkles, AlertTriangle, ArrowDown, Play, RotateCcw, Check, Cpu
@@ -91,7 +104,7 @@ function Funnel({ m }) {
     <div className="space-y-2">
       {rows.map((r) => (
         <div key={r.label} className="flex items-center gap-3">
-          <div className="w-56 text-xs text-slate-400 shrink-0">{r.label}</div>
+          <div className="w-28 sm:w-56 text-xs text-slate-400 shrink-0">{r.label}</div>
           <div className="flex-1 bg-slate-800/60 rounded h-6 overflow-hidden">
             <div className={r.c + " h-6 rounded flex items-center px-2 text-xs font-bold text-white transition-all duration-700"} style={{ width: Math.max(4, (100 * r.v) / max) + "%" }}>{r.v}</div>
           </div>
@@ -202,15 +215,19 @@ function App() {
 
   const loadDemo = async (kind) => {
     const r = await fetch("api/demo?" + kind); const d = await r.json();
-    setText(d.text); setFileName(d.name); setRes(null);
+    setText(d.text); setFileName(d.name); setRes(null); setErr("");
   };
-  const readFile = (f) => { if (!f) return; const rd = new FileReader(); rd.onload = () => { setText(rd.result); setFileName(f.name); setRes(null); }; rd.readAsText(f); };
+  const readFile = (f) => { if (!f) return; const rd = new FileReader(); rd.onload = () => { setText(rd.result); setFileName(f.name); setRes(null); setErr(""); }; rd.readAsText(f); };
   const run = async () => {
     setLoading(true); setErr(""); setRes(null);
+    if (!text.trim()) { setErr("Логи порожні: вставте текст або завантажте файл."); setLoading(false); return; }
     try {
+      const minSniff = new Promise((ok) => setTimeout(ok, 1500)); // щоб журі побачило, як пес винюхує
       const r = await fetch("api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, use_ai: useAi }) });
+      await minSniff;
       const d = await r.json();
       if (d.error) throw new Error(d.error);
+      if (!d.metrics || !d.metrics.parsed_events) throw new Error("Жодного рядка не розпізнано як лог. Перевірте формат (Syslog, Windows Event, Auth log, JSON).");
       setRes(d); setSel(0);
     } catch (e) { setErr(String(e.message || e)); }
     setLoading(false);
@@ -220,16 +237,18 @@ function App() {
   const m = res?.metrics;
   const inc = res?.incidents?.[sel];
   const crit = res?.incidents?.filter((i) => i.priority === "Critical" || i.priority === "High").length || 0;
+  const mascot = loading ? "sniffing" : err ? "error" : !res ? "idle" : crit ? "critical" : res.incidents.length ? "medium" : "clean";
 
   return (
     <div className="min-h-screen">
       <header className="border-b border-slate-800 bg-slate-950/80 backdrop-blur sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-6 py-3 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-cyan-500 to-red-500 flex items-center justify-center"><Activity size={20} className="text-white" /></div>
+            <img src="mascot/favicon.png" alt="" className="w-9 h-9 shrink-0" />
             <div>
-              <div className="font-bold text-lg text-white leading-none">Pu1se</div>
-              <div className="text-xs text-slate-400">AI-асистент розслідування інцидентів SOC</div>
+              <div className="font-bold text-lg text-white leading-none">Trace</div>
+              <div className="text-xs text-slate-400 hidden sm:block">AI-асистент розслідування інцидентів SOC · by Pu1se</div>
+              <div className="text-xs text-slate-400 sm:hidden">by Pu1se</div>
             </div>
           </div>
           {ai && (
@@ -241,10 +260,11 @@ function App() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-6 py-6 space-y-6">
+      <main className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-6">
         {/* Вхідні дані */}
-        <section className="bg-slate-900/50 border border-slate-800 rounded-2xl p-5">
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="grid lg:grid-cols-3 gap-4 sm:gap-6">
+        <section className="lg:col-span-2 bg-slate-900/50 border border-slate-800 rounded-2xl p-4 sm:p-5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <button onClick={() => loadDemo("demo")} className="px-4 py-2 rounded-lg bg-red-600/80 hover:bg-red-600 text-white text-sm font-medium flex items-center gap-2"><ShieldAlert size={16} />Демо-логи з атакою</button>
             <button onClick={() => loadDemo("clean")} className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm flex items-center gap-2"><ShieldCheck size={16} />Чисті логи (без атаки)</button>
             <button onClick={() => fileRef.current.click()} className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm flex items-center gap-2"><Upload size={16} />Завантажити свій файл</button>
@@ -258,18 +278,22 @@ function App() {
             onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
             onDrop={(e) => { e.preventDefault(); setDrag(false); readFile(e.dataTransfer.files[0]); }}
             className={"mt-4 rounded-xl border-2 border-dashed transition " + (drag ? "border-cyan-400 bg-cyan-500/5" : "border-slate-700")}>
-            <textarea value={text} onChange={(e) => { setText(e.target.value); setFileName("вставлений текст"); }}
+            <textarea value={text} onChange={(e) => { setText(e.target.value); setFileName("вставлений текст"); setErr(""); }}
               placeholder="Перетягніть сюди файл логів (Syslog, Windows Event, Auth log) або вставте текст…"
-              className="w-full h-36 bg-transparent p-3 font-mono text-xs text-slate-300 outline-none resize-y" />
+              className="w-full h-40 sm:h-56 bg-transparent p-3 font-mono text-xs text-slate-300 outline-none resize-y" />
           </div>
-          <div className="mt-3 flex items-center justify-between">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-slate-500">{lines ? <>{fileName} · <b className="text-slate-300">{lines}</b> рядків</> : "Дані не завантажено"}</div>
-            <button onClick={run} disabled={!lines || loading} className="px-6 py-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white font-semibold flex items-center gap-2">
+            <button onClick={run} disabled={loading} className="px-6 py-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white font-semibold flex items-center gap-2">
               {loading ? <><RotateCcw size={16} className="animate-spin" />Аналізую…</> : <><Play size={16} />Аналізувати</>}
             </button>
           </div>
           {err && <div className="mt-3 text-sm text-red-400">Помилка: {err}</div>}
         </section>
+        <aside className="order-first lg:order-none bg-slate-900/50 border border-slate-800 rounded-2xl p-4 sm:p-5 flex items-center justify-center lg:min-h-[360px]">
+          <TraceMascot state={mascot} />
+        </aside>
+        </div>
 
         {loading && (
           <section className="text-center py-10 text-slate-400">
@@ -282,7 +306,7 @@ function App() {
           <>
             {/* Головна метрика */}
             <section className="bg-gradient-to-r from-slate-900 to-slate-900/30 border border-slate-800 rounded-2xl p-6">
-              <div className="flex flex-wrap items-center gap-6">
+              <div className="flex flex-wrap items-center gap-4 sm:gap-6">
                 <div className="text-5xl font-black text-amber-400">{m.raw_alerts}</div>
                 <div className="text-slate-400 text-sm leading-tight">алертів<br />у SIEM</div>
                 <Zap className="text-cyan-400" size={32} />
@@ -366,7 +390,7 @@ function App() {
           </>
         )}
       </main>
-      <footer className="text-center text-xs text-slate-600 py-6">Pu1se · хакатон 2026 · кейс KNESS</footer>
+      <footer className="text-center text-xs text-slate-600 py-6">Trace · команда Pu1se · хакатон 2026 · кейс KNESS</footer>
     </div>
   );
 }
